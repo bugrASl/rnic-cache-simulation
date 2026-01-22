@@ -1,0 +1,470 @@
+\documentclass[12pt]{article}
+
+% Page setup
+\usepackage[a4paper, margin=1in]{geometry}
+\usepackage{setspace}
+\onehalfspacing
+
+% Font (Times New Roman equivalent)
+\usepackage{times}
+\usepackage[T1]{fontenc}
+
+% Graphics and figures
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{subcaption}
+
+% Tables
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+
+% Math
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+% Citations
+\usepackage[numbers,sort&compress]{natbib}
+
+% Hyperlinks
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+
+% Code listings
+\usepackage{listings}
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single
+}
+
+% Caption formatting
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+% Header
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{EE5410 Project Report}
+\lhead{RNIC Cache Simulation}
+\cfoot{\thepage}
+
+\begin{document}
+
+% Title Page
+\begin{titlepage}
+    \centering
+    \vspace*{1cm}
+    
+    {\Large\textbf{MIDDLE EAST TECHNICAL UNIVERSITY}}\\[0.3cm]
+    {\large Department of Electrical and Electronics Engineering}\\[2cm]
+    
+    {\Large\textbf{EE5410 -- High-Speed and Embedded Computer Networking}}\\[0.5cm]
+    {\large Project Report}\\[2cm]
+    
+    {\LARGE\textbf{Cache Architecture Analysis for High-Performance RDMA NICs with Scalable Connections}}\\[1cm]
+    
+    {\large A Simulation Study Based on:\\[0.3cm]
+    \textit{``A High-Performance RDMA NIC With Ultrahighly Scalable Connections''}\\
+    IEEE Transactions on Computer-Aided Design of Integrated Circuits and Systems, 2025}\\[3cm]
+    
+    \vfill
+    
+    {\large
+    \begin{tabular}{rl}
+        \textbf{Student:} & Buğra Aslan \\
+        \textbf{Student ID:} & 2574606 \\
+        \textbf{Date:} & January 2026
+    \end{tabular}
+    }
+    
+\end{titlepage}
+
+% Abstract
+\begin{abstract}
+This report presents a simulation-based analysis of the cache architecture proposed in a recent IEEE TCAD paper on high-performance RDMA Network Interface Cards (RNICs). The paper addresses the critical challenge of connection scalability in modern data centers, where RNICs must support tens of thousands of simultaneous Queue Pair (QP) connections while maintaining 100 Gbps throughput. A Python-based simulator was developed to reproduce the paper's key results, particularly the effectiveness of the chain prefetch mechanism. The simulation confirms that prefetching achieves 100\% cache hit rates regardless of connection count, while systems without prefetching experience severe throughput degradation beyond 4K connections. Additional experiments were conducted to evaluate the impact of different cache replacement policies (LRU, FIFO, Random) and traffic patterns (Round-Robin, Zipf, Hotspot, Bursty). The results validate the paper's claims and provide insights into the cache behavior under various workload conditions.
+\end{abstract}
+
+\newpage
+\tableofcontents
+\newpage
+
+%==============================================================================
+\section{Introduction}
+%==============================================================================
+
+Remote Direct Memory Access (RDMA) has become essential for high-performance computing and data center applications due to its ability to bypass the CPU and directly access remote memory with minimal latency. RDMA Network Interface Cards (RNICs) must maintain context information for each connection, including Queue Pair Context (QPC), Work Queue Elements (WQE), Memory Region (MR) tables, and Completion Queue Context (CQC). As data centers scale to support cloud computing, artificial intelligence workloads, and distributed storage systems, the number of simultaneous connections an RNIC must handle has grown from thousands to tens of thousands.
+
+The paper under review \cite{rnic2025} addresses this scalability challenge by proposing a novel cache architecture with a chain prefetch mechanism. This report presents a simulation study that reproduces and extends the paper's experimental results, providing independent verification of the proposed approach's effectiveness.
+
+The remainder of this report is organized as follows: Section 2 provides a critical review of the paper's approach. Section 3 describes the simulation methodology and assumptions made during implementation. Section 4 presents the experimental results, including both reproduction of the paper's figures and additional analysis. Section 5 concludes with a discussion of key findings.
+
+%==============================================================================
+\section{Paper Critique}
+%==============================================================================
+
+\subsection{Summary of the Paper's Approach}
+
+The reviewed paper proposes an RNIC architecture designed to achieve 100 Gbps throughput while supporting up to 64K QP connections. The key innovations include:
+
+\begin{enumerate}
+    \item \textbf{Hierarchical Cache Structure:} A two-level QPC cache (L1 and L2) combined with separate caches for WQE, MR, and CQC data. The cache sizes are specified in Table IV of the paper, with the L2 QPC cache containing 2048 entries and other caches similarly sized.
+    
+    \item \textbf{Chain Prefetch Mechanism:} When a packet arrives, the RNIC uses a pending bitmap to identify upcoming QP accesses and prefetches the entire context chain (QPC $\rightarrow$ WQE $\rightarrow$ MR $\rightarrow$ CQC) before it is needed. This transforms cache misses into hits by loading data speculatively.
+    
+    \item \textbf{Context Compression:} QPC entries are compressed from 512 bytes to 64 bytes to increase effective cache capacity. This is achieved by storing only frequently-accessed fields in the on-chip cache.
+\end{enumerate}
+
+\subsection{Strengths of the Approach}
+
+The paper demonstrates several notable strengths:
+
+\begin{itemize}
+    \item \textbf{Practical Implementation:} The design was implemented on an FPGA platform and tested with real RDMA traffic, providing concrete evidence of feasibility.
+    
+    \item \textbf{Comprehensive Evaluation:} The experimental section includes throughput measurements, latency analysis, and scalability tests across a wide range of connection counts (128 to 65,536 QPs).
+    
+    \item \textbf{Significant Performance Gains:} The paper reports that prefetching maintains near-100\% cache hit rates even with 64K connections, whereas baseline systems experience severe degradation.
+\end{itemize}
+
+\subsection{Potential Limitations and Questions}
+
+Several aspects of the paper warrant further investigation:
+
+\begin{enumerate}
+    \item \textbf{Traffic Pattern Assumptions:} The paper primarily evaluates performance under specific traffic conditions. The effectiveness of prefetching under highly irregular or adversarial traffic patterns is not extensively explored.
+    
+    \item \textbf{Replacement Policy Independence:} The paper uses LRU replacement but does not discuss whether other policies might be more suitable for RDMA workloads.
+    
+    \item \textbf{WQE Cache Behavior:} The paper notes that WQE hit rates drop to 0\% without prefetching, but the underlying reason (each WQE is consumed and never reused) is not explicitly highlighted.
+    
+    \item \textbf{Prefetch Depth Sensitivity:} The paper uses a fixed prefetch depth of 16, but does not analyze how performance varies with different depths.
+\end{enumerate}
+
+These observations motivated the simulation study described in the following sections.
+
+%==============================================================================
+\section{Simulation Methodology}
+%==============================================================================
+
+\subsection{Approach Overview}
+
+A cycle-accurate cache simulator was developed in Python to reproduce the paper's experimental results and conduct additional analysis. The simulation approach follows Case (a) from the project guidelines: demonstrating that the proposed prefetch mechanism delivers the performance improvements claimed by the authors, while also extending the evaluation to cover scenarios not addressed in the original paper.
+
+\subsection{Cache Model}
+
+The simulator implements set-associative caches with configurable parameters matching Table IV of the paper:
+
+\begin{table}[H]
+\centering
+\caption{Cache Configuration Parameters}
+\label{tab:cache_config}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Cache} & \textbf{Associativity} & \textbf{Sets} & \textbf{Entries} & \textbf{Hit/Miss Latency} \\
+\midrule
+QPC L2 & 4-way & 512 & 2,048 & 13 / 200 cycles \\
+QPC L1 & 2-way & 256 & 512 & 5 / 13 cycles \\
+WQE & 4-way & 512 & 2,048 & 13 / 200 cycles \\
+MR & 4-way & 512 & 2,048 & 13 / 200 cycles \\
+CQC & 4-way & 512 & 2,048 & 5 / 200 cycles \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The total cache capacity is 8,704 entries across all caches. Each cache implements configurable replacement policies (LRU, FIFO, or Random).
+
+\subsection{Prefetch Mechanism}
+
+The chain prefetch mechanism is modeled as follows:
+
+\begin{enumerate}
+    \item When simulating with prefetch enabled, the simulator pre-generates all traffic to simulate the pending bitmap's knowledge of upcoming packets.
+    
+    \item For each packet being processed, the contexts for the next $N$ packets (where $N$ is the prefetch depth, default 16) are loaded into the respective caches.
+    
+    \item When the actual access occurs, it results in a cache hit if the data was prefetched.
+\end{enumerate}
+
+\subsection{Key Implementation Assumptions}
+
+Several assumptions were made during implementation:
+
+\begin{enumerate}
+    \item \textbf{Unique WQE Addresses:} Each SEND operation consumes a unique Work Queue Element. The WQE address is computed as $\text{QP} \times 100000 + \text{WQE\_index}$, where WQE\_index increments with each operation. This models the real behavior where WQEs are consumed and never reused, explaining why WQE hit rates are 0\% without prefetching.
+    
+    \item \textbf{Throughput Calculation:} Effective throughput is calculated based on the ratio of total latency to ideal latency (all hits):
+    \begin{equation}
+        \text{Throughput}_{\text{eff}} = \frac{\text{Latency}_{\text{ideal}}}{\text{Latency}_{\text{actual}}} \times 100 \text{ Gbps}
+    \end{equation}
+    
+    \item \textbf{Traffic Patterns:} Five traffic patterns were implemented:
+    \begin{itemize}
+        \item \textbf{Round-Robin:} Sequential access to QPs (0, 1, 2, ..., N-1, 0, 1, ...)
+        \item \textbf{Random:} Uniform random selection of QPs
+        \item \textbf{Zipf:} Power-law distribution where few QPs receive most traffic
+        \item \textbf{Hotspot:} 10\% of QPs receive 80\% of traffic
+        \item \textbf{Bursty:} Multiple consecutive packets to same QP before switching
+    \end{itemize}
+\end{enumerate}
+
+\subsection{Simulation Parameters}
+
+Unless otherwise specified, simulations were conducted with:
+\begin{itemize}
+    \item QP counts: 128, 256, 512, 1K, 2K, 4K, 8K, 16K, 32K, 64K
+    \item Packets per simulation: 100,000
+    \item Default traffic pattern: Round-Robin
+    \item Default replacement policy: LRU
+    \item Prefetch depth: 16
+\end{itemize}
+
+%==============================================================================
+\section{Experimental Results}
+%==============================================================================
+
+\subsection{Scalability Test (Figure 12 Reproduction)}
+
+The first experiment reproduces Figure 12 from the paper, which shows throughput versus the number of QP connections.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{figures/fig12_scalability.png}
+    \caption{Connection scalability test results comparing throughput with and without prefetching. The proposed prefetch mechanism maintains 100 Gbps throughput regardless of connection count.}
+    \label{fig:scalability}
+\end{figure}
+
+\textbf{Observations:}
+\begin{itemize}
+    \item With prefetching enabled, the system maintains 100 Gbps throughput across all QP counts, confirming the paper's claims.
+    
+    \item Without prefetching, throughput remains relatively stable at approximately 60 Gbps for QP counts up to 2K, then drops sharply to approximately 17 Gbps beyond 4K connections.
+    
+    \item The sharp transition occurs when the working set size exceeds the cache capacity (approximately 2,048 entries for the QPC cache).
+\end{itemize}
+
+\subsection{Cache Hit Rate Analysis}
+
+Figure \ref{fig:hit_rates} presents the hit rates for each cache type.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/hit_rates.png}
+    \caption{Cache hit rates for QPC, WQE, MR, and CQC caches with and without prefetching.}
+    \label{fig:hit_rates}
+\end{figure}
+
+\textbf{Key Finding -- WQE Hit Rate Behavior:}
+
+A critical observation is that the WQE cache hit rate is \textbf{always 0\%} without prefetching, regardless of the number of QPs. This occurs because:
+
+\begin{enumerate}
+    \item Each RDMA SEND operation consumes a unique Work Queue Element
+    \item Once a WQE is processed, it is never accessed again
+    \item Therefore, without prefetching, every WQE access is a compulsory miss
+\end{enumerate}
+
+This behavior validates the paper's implicit assumption and highlights why prefetching is essential for WQE accesses. The other caches (QPC, MR, CQC) reuse entries for the same QP, so they maintain high hit rates when the working set fits in the cache.
+
+\textbf{Explanation of High Hit Rates Until 4K QPs:}
+
+The summary table (Table \ref{tab:summary}) shows that without prefetching, QPC, MR, and CQC caches maintain high hit rates ($>$95\%) until approximately 4K QPs. This is explained by the cache capacity:
+
+\begin{itemize}
+    \item The QPC L2 cache has 2,048 entries
+    \item With round-robin traffic, each QP is accessed once per cycle through all QPs
+    \item When QPs $\leq$ 2,048, the entire working set fits in the cache
+    \item At 4,096 QPs, the working set is twice the cache capacity, causing cache thrashing
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\caption{Simulation Results Summary (Round-Robin Traffic, LRU Replacement)}
+\label{tab:summary}
+\small
+\begin{tabular}{r|cc|cccc}
+\toprule
+& \multicolumn{2}{c|}{\textbf{Throughput (Gbps)}} & \multicolumn{4}{c}{\textbf{Hit Rates Without Prefetch}} \\
+\textbf{QPs} & \textbf{With PF} & \textbf{Without PF} & \textbf{QPC} & \textbf{WQE} & \textbf{MR} & \textbf{CQC} \\
+\midrule
+128 & 100.0 & 60.5 & 99.9\% & 0.0\% & 99.9\% & 99.7\% \\
+512 & 100.0 & 60.0 & 99.5\% & 0.0\% & 99.4\% & 99.0\% \\
+2,048 & 100.0 & 54.7 & 98.0\% & 0.0\% & 97.7\% & 95.9\% \\
+4,096 & 100.0 & 17.2 & 0.0\% & 0.0\% & 0.3\% & 25.1\% \\
+8,192 & 100.0 & 16.6 & 0.0\% & 0.0\% & 0.0\% & 0.9\% \\
+65,536 & 100.0 & 16.6 & 0.0\% & 0.0\% & 0.0\% & 0.0\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Replacement Policy Comparison}
+
+An extension to the paper's evaluation was conducted by comparing three cache replacement policies: LRU (Least Recently Used), FIFO (First In, First Out), and Random.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/replacement_policy_combined.png}
+    \caption{Comparison of replacement policies with and without prefetching. Top row: with prefetch; Bottom row: without prefetch.}
+    \label{fig:replacement}
+\end{figure}
+
+\textbf{Observations:}
+
+\begin{enumerate}
+    \item \textbf{With Prefetching:} All three replacement policies achieve identical performance (100 Gbps, 100\% hit rate). This is because prefetching loads data immediately before use, so the replacement policy never needs to make meaningful eviction decisions.
+    
+    \item \textbf{Without Prefetching:} The policies show nearly identical behavior with round-robin traffic. This is a known phenomenon called the ``cyclic scan'' problem, where:
+    \begin{itemize}
+        \item LRU performs poorly because it always evicts the entry that will be needed soonest
+        \item FIFO exhibits similar behavior for sequential access patterns
+        \item Random can sometimes outperform LRU in such scenarios
+    \end{itemize}
+    
+    \item The practical implication is that the choice of replacement policy is largely irrelevant when prefetching is enabled, simplifying hardware implementation.
+\end{enumerate}
+
+\subsection{Traffic Pattern Analysis}
+
+The impact of different traffic patterns was evaluated both with and without prefetching.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/traffic_pattern_combined.png}
+    \caption{Throughput under different traffic patterns. Left: with prefetch; Right: without prefetch.}
+    \label{fig:traffic}
+\end{figure}
+
+\textbf{Observations:}
+
+\begin{enumerate}
+    \item \textbf{With Prefetching:} All traffic patterns achieve 100 Gbps throughput. The prefetch mechanism successfully adapts to varying access patterns by loading the correct contexts based on the pending bitmap.
+    
+    \item \textbf{Without Prefetching:} Performance varies significantly by traffic pattern:
+    \begin{itemize}
+        \item \textbf{Bursty:} Best performance (up to 35 Gbps at 64K QPs) due to temporal locality -- consecutive accesses to the same QP benefit from cached data
+        \item \textbf{Zipf/Hotspot:} Good performance because frequently-accessed ``hot'' QPs remain in the cache
+        \item \textbf{Round-Robin/Random:} Worst performance due to lack of locality
+    \end{itemize}
+    
+    \item The gap between best and worst patterns highlights the importance of prefetching for workload-independent performance.
+\end{enumerate}
+
+\subsection{Latency Analysis (Figure 14 Reproduction)}
+
+Figure \ref{fig:latency} shows the average cache acquisition latency with prefetching enabled.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\textwidth]{figures/fig14_latency.png}
+    \caption{Average cache request acquisition time with prefetching enabled.}
+    \label{fig:latency}
+\end{figure}
+
+With prefetching, the average latency remains constant at approximately 41 cycles regardless of the number of QPs. This represents the sum of hit latencies across the cache hierarchy and confirms that prefetching successfully eliminates cache miss penalties.
+
+%==============================================================================
+\section{Discussion}
+%==============================================================================
+
+\subsection{Validation of Paper Claims}
+
+The simulation results validate the key claims made in the paper:
+
+\begin{enumerate}
+    \item \textbf{Scalability:} The prefetch mechanism enables the RNIC to maintain 100 Gbps throughput up to 64K connections, confirming the paper's Figure 12 results.
+    
+    \item \textbf{Hit Rate Improvement:} Prefetching achieves near-100\% cache hit rates for all context types, including WQE which would otherwise experience 0\% hit rate.
+    
+    \item \textbf{Latency Consistency:} Average acquisition latency remains constant with prefetching, independent of connection count.
+\end{enumerate}
+
+\subsection{Additional Insights from Extended Analysis}
+
+The simulation study provides several insights beyond the original paper:
+
+\begin{enumerate}
+    \item \textbf{WQE Uniqueness:} The 0\% WQE hit rate without prefetching is not a cache sizing issue but a fundamental property of RDMA -- each WQE is consumed exactly once. This makes prefetching essential, not optional.
+    
+    \item \textbf{Replacement Policy Irrelevance:} When prefetching is enabled, the choice of replacement policy (LRU, FIFO, Random) has no impact on performance. This insight could simplify hardware design by allowing the use of simpler replacement logic.
+    
+    \item \textbf{Traffic Pattern Robustness:} The prefetch mechanism provides consistent performance across all tested traffic patterns, whereas non-prefetched systems show up to 2$\times$ variation between best and worst patterns.
+    
+    \item \textbf{Capacity Threshold:} The sharp performance cliff at 4K QPs (without prefetching) directly corresponds to exceeding the cache capacity, demonstrating the importance of sizing caches appropriately for the expected workload.
+\end{enumerate}
+
+\subsection{Limitations of This Study}
+
+Several limitations of the simulation should be noted:
+
+\begin{enumerate}
+    \item \textbf{Simplified Timing Model:} The simulator uses fixed latency values and does not model memory bandwidth contention, bus arbitration, or other microarchitectural effects.
+    
+    \item \textbf{Perfect Prefetch Assumption:} The simulation assumes prefetch requests always complete before the data is needed. In practice, prefetch effectiveness depends on the time between packet arrival and processing.
+    
+    \item \textbf{Single Operation Type:} Only SEND operations were modeled. RDMA READ/WRITE operations have different context access patterns that could affect results.
+\end{enumerate}
+
+%==============================================================================
+\section{Conclusion}
+%==============================================================================
+
+This project presented a simulation-based analysis of the cache architecture proposed for high-performance RDMA NICs. The key findings are:
+
+\begin{enumerate}
+    \item The chain prefetch mechanism is highly effective, maintaining 100\% cache hit rates and 100 Gbps throughput regardless of connection count (up to 64K QPs tested).
+    
+    \item Without prefetching, the WQE cache experiences 0\% hit rate due to the fundamental property that each WQE is consumed exactly once. This makes prefetching essential for RDMA workloads.
+    
+    \item The performance cliff observed at approximately 4K QPs (without prefetching) corresponds directly to the cache capacity, demonstrating predictable scaling behavior.
+    
+    \item The choice of cache replacement policy is irrelevant when prefetching is enabled, potentially simplifying hardware implementation.
+    
+    \item The prefetch mechanism provides robust performance across diverse traffic patterns, whereas non-prefetched systems show significant performance variation.
+\end{enumerate}
+
+The simulation results validate the paper's claims and confirm that the proposed architecture successfully addresses the connection scalability challenge in modern RNICs. The insights gained regarding WQE behavior and replacement policy independence provide additional value for understanding and potentially improving RDMA cache designs.
+
+%==============================================================================
+% References
+%==============================================================================
+
+\begin{thebibliography}{9}
+
+\bibitem{rnic2025}
+Y. Fu, J. Wang, L. Qu, and Y. Chen,
+``A High-Performance RDMA NIC With Ultrahighly Scalable Connections,''
+\textit{IEEE Transactions on Computer-Aided Design of Integrated Circuits and Systems}, 
+vol. 44, no. 1, pp. 179--192, Jan. 2025.
+
+\bibitem{rdma_intro}
+InfiniBand Trade Association,
+``InfiniBand Architecture Specification Volume 1,''
+Release 1.3, 2015.
+
+\bibitem{datacenter}
+A. Kalia, M. Kaminsky, and D. Andersen,
+``Design Guidelines for High Performance RDMA Systems,''
+\textit{Proc. USENIX ATC}, 2016.
+
+\end{thebibliography}
+
+%==============================================================================
+% Appendix
+%==============================================================================
+
+\appendix
+\section{Simulation Code Structure}
+
+The simulation was implemented in Python with the following module structure:
+
+\begin{itemize}
+    \item \texttt{cache.py}: Set-associative cache implementation with LRU/FIFO/Random replacement
+    \item \texttt{traffic.py}: Traffic pattern generators (Round-Robin, Random, Zipf, Hotspot, Bursty)
+    \item \texttt{simulator.py}: Main simulation engine with prefetch mechanism
+    \item \texttt{plotting.py}: Visualization functions for generating figures
+    \item \texttt{run\_experiments.py}: Experiment orchestration and result collection
+\end{itemize}
+
+The complete source code is available upon request.
+
+\end{document}
